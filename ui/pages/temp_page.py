@@ -39,11 +39,6 @@ class TempPage(ctk.CTkFrame):
         )
         self.card.grid(row=3, column=0, sticky="ew", pady=(0, 12))
 
-        ctk.CTkButton(
-            self, text="Пересчитать", width=140, height=32,
-            fg_color="transparent", border_width=1,
-            command=self._refresh_preview,
-        ).grid(row=4, column=0, sticky="w")
 
     def _refresh_preview(self) -> None:
         size = temp_mod.get_preview()
