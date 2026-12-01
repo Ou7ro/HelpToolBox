@@ -1,0 +1,7 @@
+{
+  "scripts": [],
+  "disabled_services": {},
+  "kkm_services": [
+    "KKTService"
+  ]
+}
