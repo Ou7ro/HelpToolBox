@@ -1,3 +1,5 @@
+import webbrowser
+
 import customtkinter as ctk
 from ui.pages.speedup_page import SpeedupPage
 from ui.pages.kkm_page import KkmPage
@@ -20,6 +22,23 @@ class MainWindow(ctk.CTk):
         self._build_sidebar()
         self._build_content()
         self.show_page("speedup")
+
+        # Ненавязчивая ссылка на страницу разработчика в GitHub.
+        self.creator_link = ctk.CTkButton(
+            self,
+            text="Created by Ou7ro  ↗",
+            width=150,
+            height=24,
+            fg_color="transparent",
+            hover_color=("gray85", "gray20"),
+            text_color=("gray45", "gray65"),
+            font=ctk.CTkFont(size=11),
+            command=lambda: webbrowser.open("https://github.com/Ou7ro"),
+        )
+        self.creator_link.grid(
+            row=1, column=0, columnspan=2,
+            sticky="e", padx=18, pady=(0, 7),
+        )
 
     def _build_sidebar(self) -> None:
         sidebar = ctk.CTkFrame(self, width=240, corner_radius=0)

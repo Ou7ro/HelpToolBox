@@ -18,7 +18,7 @@ class TempPage(ctk.CTkFrame):
         ctk.CTkLabel(
             self,
             text="Удаляет временные файлы Windows и очищает корзину. "
-                 "Безопасно — рабочие документы не затрагиваются.",
+                 "Рабочие документы не затрагиваются.",
             anchor="w", font=ctk.CTkFont(size=13), text_color=("gray25", "gray70"),
         ).grid(row=1, column=0, sticky="ew", pady=(0, 16))
 
@@ -47,7 +47,7 @@ class TempPage(ctk.CTkFrame):
 
     def _refresh_preview(self) -> None:
         size = temp_mod.get_preview()
-        self.info_label.configure(text=f"Сейчас занято: {size}")
+        self.info_label.configure(text=f"Можно очистить примерно: {size}")
 
     def _run(self) -> None:
         size = temp_mod.get_preview()

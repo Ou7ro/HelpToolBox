@@ -4,7 +4,9 @@ import time
 
 from core.result import Result
 from core.logger import log
-from core import config
+
+
+SERVICE_NAME = "KKTService"
 
 
 # sc.exe выводит названия полей на языке Windows, но коды и имена
@@ -96,25 +98,22 @@ def _display_name(name: str) -> str:
 
 
 def get_configured() -> list[dict]:
-    names = config.load().get("kkm_services", [])
-    out = []
-
-    for name in names:
-        try:
-            status = _query_status(name)
-            display_name = _display_name(name)
-        except Exception:
-            log.exception("Could not query KKT service %s", name)
+    """Возвращает состояние единственной фиксированной службы ККТ."""
+    try:
+        status = _query_status(SERVICE_NAME)
+    except Exception as exc:
+        message = str(exc)
+        if "1060" in message or "не найдена" in message.lower():
+            log.info("KKT service %s is not installed on this computer", SERVICE_NAME)
             status = "not_found"
-            display_name = name
-
-        out.append({
-            "name": name,
-            "display_name": display_name,
-            "status": status,
-        })
-
-    return out
+        else:
+            log.warning("Could not query KKT service %s: %s", SERVICE_NAME, exc)
+            status = "unknown"
+    return [{
+        "name": SERVICE_NAME,
+        "display_name": SERVICE_NAME,
+        "status": status,
+    }]
 
 
 def _restart_one(name: str) -> tuple[bool, str]:
@@ -157,37 +156,19 @@ def _restart_one(name: str) -> tuple[bool, str]:
         return True, ""
 
     except Exception as exc:
-        log.exception("KKT service restart failed: %s", name)
+        message = str(exc)
+        if "1060" in message or "не найдена" in message.lower():
+            log.info("KKT service %s is not installed on this computer", name)
+        else:
+            log.exception("KKT service restart failed: %s", name)
         return False, f"{type(exc).__name__}: {exc}"
 
 
 def restart_all() -> Result:
-    names = config.load().get("kkm_services", [])
-    if not names:
-        return Result(
-            False,
-            "Службы кассы не настроены. Откройте настройки (⚙) и укажите их один раз.",
-        )
-
-    succeeded = 0
-    errors = []
-
-    for name in names:
-        success, error = _restart_one(name)
-        if success:
-            succeeded += 1
-        else:
-            errors.append(f"{name}: {error}")
-            log.error("KKT restart failed: %s — %s", name, error)
-
-    if not errors:
-        return Result(True, "Служба перезапущена. Проверьте работу кассы в браузере.")
-
-    details = "\n".join(errors)
-    if succeeded == 0:
-        return Result(False, f"Не удалось перезапустить службу:\n{details}")
-
-    return Result(
-        False,
-        f"Перезапущено {succeeded} из {len(names)}.\n{details}",
-    )
+    success, error = _restart_one(SERVICE_NAME)
+    if success:
+        return Result(True, "Служба ККТ перезапущена. Проверьте работу кассы в браузере.")
+    if "1060" in error or "не найдена" in error.lower():
+        return Result(False, "Служба KKTService не найдена на этом компьютере.")
+    log.error("KKT restart failed: %s — %s", SERVICE_NAME, error)
+    return Result(False, f"Не удалось перезапустить KKTService: {error}")

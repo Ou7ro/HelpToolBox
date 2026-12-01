@@ -1,7 +1,7 @@
 import os
-import shutil
 import ctypes
 from pathlib import Path
+
 from core.result import Result
 from core.logger import log
 
@@ -11,23 +11,27 @@ def _get_targets() -> list[Path]:
     temp = os.environ.get("TEMP")
     if temp:
         targets.append(Path(temp))
-    windir = os.environ.get("WINDIR", r"C:\Windows")
+    windir = os.environ.get("WINDIR", r"C:\\Windows")
     targets.append(Path(windir) / "Temp")
-    return [p for p in targets if p.exists()]
+    # Не обрабатываем одну и ту же папку дважды.
+    unique = list(dict.fromkeys(targets))
+    return [p for p in unique if p.exists() and p.is_dir()]
 
 
 def _calc_size() -> int:
     total = 0
-    for t in _get_targets():
+    for target in _get_targets():
         try:
-            for root, _, files in os.walk(t):
-                for f in files:
+            for root, _, files in os.walk(target):
+                for filename in files:
+                    path = Path(root) / filename
                     try:
-                        total += os.path.getsize(os.path.join(root, f))
-                    except Exception:
+                        if not path.is_symlink():
+                            total += path.stat().st_size
+                    except OSError:
                         pass
-        except Exception:
-            pass
+        except OSError as exc:
+            log.warning("temp size scan %s failed: %s", target, exc)
     return total
 
 
@@ -41,11 +45,58 @@ def _format_size(size: int) -> str:
     return f"{size / 1024 ** 3:.1f} ГБ"
 
 
-def _empty_recycle_bin() -> None:
+def _empty_recycle_bin() -> bool:
     try:
-        ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x7)
-    except Exception as e:
-        log.warning("recycle bin empty failed: %s", e)
+        result = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x7)
+        if result == 0:
+            log.info("Recycle Bin emptied")
+            return True
+        log.warning("Recycle Bin cleanup returned code: %s", result)
+    except Exception as exc:
+        log.warning("Recycle Bin cleanup failed: %s", exc)
+    return False
+
+
+def _remove_contents(target: Path) -> tuple[int, int, int]:
+    """Return (freed_bytes, removed_files, removed_directories)."""
+    freed = removed_files = removed_directories = 0
+
+    def on_walk_error(exc: OSError) -> None:
+        log.warning("temp scan failed: %s", exc)
+
+    # Сначала удаляем содержимое, затем пустые каталоги. Ошибки отдельных
+    # занятых файлов не прерывают очистку остальных элементов.
+    for root, dirs, files in os.walk(target, topdown=False, onerror=on_walk_error):
+        root_path = Path(root)
+        for filename in files:
+            path = root_path / filename
+            try:
+                is_link = path.is_symlink()
+                size = path.lstat().st_size if not is_link else 0
+                path.unlink()
+                removed_files += 1
+                freed += size
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                log.info("temp file skipped %s: %s", path, exc)
+
+        for dirname in dirs:
+            path = root_path / dirname
+            try:
+                # Ссылки на каталоги удаляем как ссылки, не заходя в них.
+                if path.is_symlink():
+                    path.unlink()
+                    removed_files += 1
+                else:
+                    path.rmdir()
+                    removed_directories += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                log.info("temp directory skipped %s: %s", path, exc)
+
+    return freed, removed_files, removed_directories
 
 
 def get_preview() -> str:
@@ -53,24 +104,30 @@ def get_preview() -> str:
 
 
 def cleanup(include_recycle: bool = True) -> Result:
-    size_before = _calc_size()
+    freed = removed_files = removed_directories = 0
 
-    for t in _get_targets():
+    for target in _get_targets():
         try:
-            for entry in t.iterdir():
-                try:
-                    if entry.is_dir():
-                        shutil.rmtree(entry, ignore_errors=True)
-                    else:
-                        entry.unlink(missing_ok=True)
-                except Exception:
-                    pass
-        except Exception as e:
-            log.warning("cleanup %s failed: %s", t, e)
+            part_freed, part_files, part_directories = _remove_contents(target)
+            freed += part_freed
+            removed_files += part_files
+            removed_directories += part_directories
+        except OSError as exc:
+            log.warning("temp cleanup %s failed: %s", target, exc)
 
+    recycle_emptied = _empty_recycle_bin() if include_recycle else False
+
+    details = [
+        "Очистка завершена",
+        f"Освобождено примерно: {_format_size(freed)}",
+        f"Удалено файлов: {removed_files}",
+        f"Удалено папок: {removed_directories}",
+    ]
     if include_recycle:
-        _empty_recycle_bin()
+        details.append("Корзина очищена" if recycle_emptied else "Корзина без изменений")
 
-    size_after = _calc_size()
-    freed = max(0, size_before - size_after)
-    return Result(True, f"Готово. Освобождено ~{_format_size(freed)}.")
+    log.info(
+        "Temp cleanup result: freed=%s files=%s directories=%s recycle_emptied=%s",
+        freed, removed_files, removed_directories, recycle_emptied,
+    )
+    return Result(True, "\n".join(details))

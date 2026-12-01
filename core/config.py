@@ -13,17 +13,11 @@ CONFIG_PATH = base_dir() / "config.json"
 
 DEFAULTS = {
     "scripts": [],
-    "disabled_services": {},
-    "kkm_services": [],
 }
 
 
 def _defaults() -> dict:
-    return {
-        "scripts": [],
-        "disabled_services": {},
-        "kkm_services": [],
-    }
+    return {"scripts": []}
 
 
 def load() -> dict:

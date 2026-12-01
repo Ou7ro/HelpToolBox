@@ -1,7 +1,7 @@
 import threading
 import customtkinter as ctk
 from ui.widgets import ActionCard
-from core import speedup, config
+from core import speedup
 
 
 class SpeedupPage(ctk.CTkFrame):
@@ -15,7 +15,7 @@ class SpeedupPage(ctk.CTkFrame):
         ).grid(row=0, column=0, sticky="ew", pady=(0, 4))
 
         ctk.CTkLabel(
-            self, text="Одна кнопка: остановит обновления Windows и освободит память.",
+            self, text="Освободим оперативную память без остановки служб Windows.",
             anchor="w", font=ctk.CTkFont(size=13), text_color=("gray25", "gray70"),
         ).grid(row=1, column=0, sticky="ew", pady=(0, 20))
 
@@ -28,45 +28,24 @@ class SpeedupPage(ctk.CTkFrame):
 
         self.card = ActionCard(
             self,
-            title="Ускорить компьютер",
-            description="Остановит службы и процессы обновления Windows, "
-                        "затем освободит оперативную память. "
-                        "Обновления можно вернуть кнопкой ниже.",
-            button_text="Ускорить компьютер",
+            title="Очистить оперативную память",
+            description="Windows освободит часть памяти, занятой рабочими наборами программ. "
+                        "Службы и приложения принудительно не закрываются.",
+            button_text="Очистить память",
             command=self._run,
         )
         self.card.grid(row=3, column=0, sticky="ew", pady=(0, 12))
-
-        self.restore_card = ActionCard(
-            self,
-            title="Вернуть обновления Windows",
-            description="Включит службы обновления обратно. "
-                        "Доступно, только если вы их останавливали.",
-            button_text="Вернуть как было",
-            command=self._restore,
-        )
-        self.restore_card.grid(row=4, column=0, sticky="ew", pady=(0, 12))
-        self._update_restore_state()
 
     def _update_ram_label(self) -> None:
         info = speedup.get_ram_info()
         used = info["total_gb"] - info["avail_gb"]
         self.ram_label.configure(
-            text=f"Оперативная память: {used:.1f} / {info['total_gb']:.1f} ГБ занято ({info['percent']}%)"
+            text=f"Оперативная память: занято {used:.1f} / {info['total_gb']:.1f} ГБ "
+                 f"({info['percent']}%), свободно {info['avail_gb']:.1f} ГБ"
         )
 
-    def _update_restore_state(self) -> None:
-        saved = config.load().get("disabled_services", {})
-        state = "normal" if saved else "disabled"
-        self.restore_card.button.configure(state=state)
-        if not saved:
-            self.restore_card.result_label.configure(
-                text="Обновления сейчас в обычном режиме.",
-                text_color=("gray50", "gray60"),
-            )
-
     def _run(self) -> None:
-        self.card.set_busy(True, "Ускоряю…")
+        self.card.set_busy(True, "Очищаю память…")
         self.card.result_label.configure(text="")
         threading.Thread(target=self._worker, daemon=True).start()
 
@@ -78,11 +57,3 @@ class SpeedupPage(ctk.CTkFrame):
         self.card.set_busy(False)
         self.card.set_result(result.ok, result.message)
         self._update_ram_label()
-        self._update_restore_state()
-
-    def _restore(self) -> None:
-        self.restore_card.set_busy(True, "Возвращаю…")
-        result = speedup.restore_update_services()
-        self.restore_card.set_busy(False)
-        self.restore_card.set_result(result.ok, result.message)
-        self._update_restore_state()

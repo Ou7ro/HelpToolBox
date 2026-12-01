@@ -1,12 +1,7 @@
 import ctypes
-import subprocess
 from ctypes import wintypes
-from core.result import Result
-from core.logger import log
-from core import config
 
-SERVICES = ["wuauserv", "bits", "dosvc"]
-UPDATE_PROCESSES = ["MoUsoCoreWorker.exe", "usoclient.exe", "TiWorker.exe"]
+from core.result import Result
 
 
 class _MEMORYSTATUSEX(ctypes.Structure):
@@ -23,156 +18,126 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-class _PROCESSENTRY32(ctypes.Structure):
+class _PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
         ("dwSize", wintypes.DWORD),
         ("cntUsage", wintypes.DWORD),
         ("th32ProcessID", wintypes.DWORD),
-        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32DefaultHeapID", ctypes.c_size_t),
         ("th32ModuleID", wintypes.DWORD),
         ("cntThreads", wintypes.DWORD),
         ("th32ParentProcessID", wintypes.DWORD),
         ("pcPriClassBase", ctypes.c_long),
         ("dwFlags", wintypes.DWORD),
-        ("szExeFile", ctypes.c_char * 260),
+        ("szExeFile", wintypes.WCHAR * 260),
     ]
 
 
 def get_ram_info() -> dict:
-    m = _MEMORYSTATUSEX()
-    m.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    """Возвращает текущую физическую память Windows."""
+    status = _MEMORYSTATUSEX()
+    status.dwLength = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise ctypes.WinError()
     return {
-        "total_gb": m.ullTotalPhys / (1024 ** 3),
-        "avail_gb": m.ullAvailPhys / (1024 ** 3),
-        "percent": m.dwMemoryLoad,
+        "total_gb": status.ullTotalPhys / (1024 ** 3),
+        "avail_gb": status.ullAvailPhys / (1024 ** 3),
+        "percent": status.dwMemoryLoad,
     }
 
 
-def _sc(args: list[str]) -> tuple[int, str]:
+def _enum_processes() -> list[tuple[int, str]]:
+    """Перечисляет PID и имена процессов; HANDLE корректен для x64 Windows."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    snapshot_fn = kernel32.CreateToolhelp32Snapshot
+    snapshot_fn.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    snapshot_fn.restype = wintypes.HANDLE
+    first_fn = kernel32.Process32FirstW
+    first_fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    first_fn.restype = wintypes.BOOL
+    next_fn = kernel32.Process32NextW
+    next_fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    next_fn.restype = wintypes.BOOL
+    close_fn = kernel32.CloseHandle
+    close_fn.argtypes = [wintypes.HANDLE]
+    close_fn.restype = wintypes.BOOL
+
+    snapshot = snapshot_fn(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    processes: list[tuple[int, str]] = []
+    entry = _PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
     try:
-        r = subprocess.run(["sc"] + args, capture_output=True, text=True, timeout=20)
-        return r.returncode, (r.stdout or "") + (r.stderr or "")
-    except Exception as e:
-        return -1, str(e)
-
-
-def _parse_start_type(out: str) -> str | None:
-    for line in out.splitlines():
-        if "START_TYPE" in line:
-            tokens = line.split(":", 1)[1].strip().split()
-            if len(tokens) >= 2:
-                name = tokens[1].lower()
-                if "auto" in name:
-                    return "auto"
-                if "demand" in name:
-                    return "manual"
-                if "disabled" in name:
-                    return "disabled"
-    return None
-
-
-def stop_update_services() -> list[str]:
-    cfg = config.load()
-    saved = cfg.setdefault("disabled_services", {})
-    stopped = []
-    for svc in SERVICES:
-        _, out = _sc(["qc", svc])
-        start = _parse_start_type(out)
-        if start and start != "disabled":
-            saved[svc] = start
-        _sc(["stop", svc])
-        _sc(["config", svc, "start=", "disabled"])
-        stopped.append(svc)
-    config.save(cfg)
-    log.info("stopped update services=%s saved=%s", stopped, saved)
-    return stopped
-
-
-def restore_update_services() -> Result:
-    cfg = config.load()
-    saved = cfg.get("disabled_services", {})
-    if not saved:
-        return Result(False, "Вы не останавливали обновления — нечего возвращать.")
-    restored = []
-    for svc, start_type in list(saved.items()):
-        _sc(["config", svc, "start=", start_type])
-        _sc(["start", svc])
-        restored.append(svc)
-    cfg["disabled_services"] = {}
-    config.save(cfg)
-    log.info("restored update services=%s", restored)
-    return Result(True, f"Службы обновления вернулись в работу ({len(restored)}).")
-
-
-def kill_update_processes() -> int:
-    killed = 0
-    for proc in UPDATE_PROCESSES:
-        try:
-            r = subprocess.run(
-                ["taskkill", "/F", "/IM", proc],
-                capture_output=True, text=True, timeout=10,
-            )
-            if r.returncode == 0:
-                killed += 1
-                log.info("killed %s", proc)
-        except Exception as e:
-            log.warning("kill %s failed: %s", proc, e)
-    return killed
-
-
-def _enum_pids() -> list[int]:
-    TH32CS_SNAPPROCESS = 0x00000002
-    kernel32 = ctypes.windll.kernel32
-    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-    if snap == -1:
-        return []
-    entry = _PROCESSENTRY32()
-    entry.dwSize = ctypes.sizeof(_PROCESSENTRY32)
-    pids = []
-    try:
-        if kernel32.Process32First(snap, ctypes.byref(entry)):
+        if first_fn(snapshot, ctypes.byref(entry)):
             while True:
-                pids.append(entry.th32ProcessID)
-                if not kernel32.Process32Next(snap, ctypes.byref(entry)):
+                processes.append((int(entry.th32ProcessID), entry.szExeFile.lower()))
+                if not next_fn(snapshot, ctypes.byref(entry)):
                     break
     finally:
-        kernel32.CloseHandle(snap)
-    return pids
+        close_fn(snapshot)
+    return processes
 
 
 def empty_working_sets() -> int:
+    """Попросить Windows вытеснить рабочие наборы доступных процессов."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+
+    open_process = kernel32.OpenProcess
+    open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    open_process.restype = wintypes.HANDLE
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+    trim_working_set = psapi.EmptyWorkingSet
+    trim_working_set.argtypes = [wintypes.HANDLE]
+    trim_working_set.restype = wintypes.BOOL
+
     PROCESS_SET_QUOTA = 0x0100
     PROCESS_QUERY_INFORMATION = 0x0400
-    kernel32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
-    count = 0
-    for pid in _enum_pids():
-        if pid == 0:
+    processed = 0
+    protected_process_markers = ("drweb", "spider", "dwark")
+    for pid, process_name in _enum_processes():
+        if pid <= 4:  # System/служебные PID не трогаем.
             continue
-        h = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, False, pid)
-        if not h:
+        # Не трогаем рабочие наборы компонентов Dr.Web.
+        if any(marker in process_name for marker in protected_process_markers):
+            continue
+        handle = open_process(
+            PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, False, pid
+        )
+        if not handle:
             continue
         try:
-            if psapi.EmptyWorkingSet(h):
-                count += 1
+            if trim_working_set(handle):
+                processed += 1
         finally:
-            kernel32.CloseHandle(h)
-    return count
+            close_handle(handle)
+    return processed
 
 
 def speedup() -> Result:
-    before = get_ram_info()
-    stopped = stop_update_services()
-    killed = kill_update_processes()
-    empty_working_sets()
-    after = get_ram_info()
+    """Только мягкая очистка рабочих наборов; службы и процессы не останавливает."""
+    try:
+        before = get_ram_info()
+        processed = empty_working_sets()
+        after = get_ram_info()
+    except Exception as exc:
+        return Result(False, f"Не удалось обработать оперативную память: {exc}")
 
-    freed_mb = max(0.0, (after["avail_gb"] - before["avail_gb"]) * 1024)
-    msg = (
-        f"Обновления остановлены ({len(stopped)}). "
-        f"Завершено процессов: {killed}. "
-        f"Освобождено ~{freed_mb:.0f} МБ. "
-        f"Свободно: {after['avail_gb']:.1f} / {after['total_gb']:.1f} ГБ."
+    delta_mb = (after["avail_gb"] - before["avail_gb"]) * 1024
+    if delta_mb >= 1:
+        change = f"Свободной памяти стало больше примерно на {delta_mb:.0f} МБ."
+    elif delta_mb <= -1:
+        change = f"Свободная память изменилась на {delta_mb:.0f} МБ."
+    else:
+        change = "Объём свободной памяти практически не изменился."
+
+    message = (
+        f"Обработано процессов: {processed}.\n"
+        f"{change}\n"
+        f"Свободно сейчас: {after['avail_gb']:.1f} из {after['total_gb']:.1f} ГБ."
     )
-    return Result(True, msg)
+    return Result(True, message)

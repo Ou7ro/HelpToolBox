@@ -1,5 +1,4 @@
 import threading
-import subprocess
 import customtkinter as ctk
 from ui.widgets import ActionCard
 from core import printer
@@ -31,13 +30,6 @@ class PrinterPage(ctk.CTkFrame):
         )
         self.card.grid(row=2, column=0, sticky="ew", pady=(0, 16))
 
-        ctk.CTkButton(
-            self, text="Открыть настройки принтеров", height=36,
-            fg_color="transparent", border_width=1,
-            command=lambda: subprocess.Popen(
-                "rundll32.exe shell32.dll,Control_RunDLL printers"
-            ),
-        ).grid(row=3, column=0, sticky="w")
 
     def _run_fix(self) -> None:
         self.card.set_busy(True, "Перезапускаю…")
