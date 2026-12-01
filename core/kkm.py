@@ -32,28 +32,55 @@ def _force_kill(name: str) -> None:
 
 
 def _restart_one(name: str) -> tuple[bool, str]:
-    try:
-        s = psutil.win_service_get(name)
-    except Exception:
-        return False, "служба не найдена"
+    stage = "получение службы"
 
     try:
-        if s.status() == "running":
-            try:
-                s.stop()
-                s.wait(timeout=10)
-            except Exception:
-                log.warning("stop %s timeout, forcing kill", name)
-                _force_kill(name)
-                try:
-                    s.wait(timeout=5)
-                except Exception:
-                    pass
+        s = psutil.win_service_get(name)
+
+        stage = "проверка статуса"
+        status = s.status()
+        log.info("KKT %s: initial status=%s", name, status)
+
+        if status == "running":
+            stage = "остановка службы"
+            log.info("KKT %s: stopping", name)
+
+            s.stop()
+
+            stage = "ожидание остановки"
+            s.wait(timeout=20)
+
+            log.info("KKT %s: stopped", name)
+
+        stage = "проверка остановки"
+        status = s.status()
+
+        if status != "stopped":
+            return False, f"Не остановилась. Статус: {status}"
+
+        stage = "запуск службы"
+        log.info("KKT %s: starting", name)
+
         s.start()
-        s.wait(timeout=15)
+
+        stage = "ожидание запуска"
+        s.wait(timeout=30)
+
+        stage = "проверка запуска"
+        status = s.status()
+
+        if status != "running":
+            return False, f"Не запустилась. Статус: {status}"
+
+        log.info("KKT %s: restart successful", name)
         return True, ""
+
     except Exception as e:
-        return False, str(e)
+        log.exception(
+            "KKTService restart failed: %s",
+            name
+        )
+        return False, f"{type(e).__name__}: {e}"
 
 
 def restart_all() -> Result:
