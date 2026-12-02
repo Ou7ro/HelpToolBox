@@ -16,7 +16,7 @@ from core.config import __version__
 class MainWindow(ctk.CTk):
     def __init__(self, start_minimized: bool = False):
         super().__init__()
-        self.title("WinToolbox {__version__}")
+        self.title(f"WinToolbox {__version__}")
         self.geometry("1000x640")
         self.minsize(840, 560)
         ctk.set_appearance_mode("dark")
