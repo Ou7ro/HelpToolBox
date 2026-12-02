@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+__version__ = "1.1.0"
+
 
 def base_dir() -> Path:
     if getattr(sys, "frozen", False):
