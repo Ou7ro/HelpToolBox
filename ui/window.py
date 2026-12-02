@@ -21,7 +21,7 @@ class MainWindow(ctk.CTk):
 
         self._build_sidebar()
         self._build_content()
-        self.show_page("speedup")
+        self.show_page("kkm")
 
         # Ненавязчивая ссылка на страницу разработчика в GitHub.
         self.creator_link = ctk.CTkButton(
@@ -52,9 +52,9 @@ class MainWindow(ctk.CTk):
 
         self.nav_buttons = {}
         nav_items = [
-            ("speedup", "🐢  Компьютер тормозит"),
             ("kkm",     "🧾  Нет связи с ККТ"),
             ("printer", "🖨  Принтер не печатает"),
+            ("speedup", "🐢  Компьютер тормозит"),
             ("temp",    "🗑  Очистка места"),
         ]
         for key, label in nav_items:
