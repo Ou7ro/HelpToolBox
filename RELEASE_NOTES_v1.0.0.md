@@ -1,4 +1,4 @@
-# HelpToolBox v1.0.0 — First stable release
+# WinToolBox v1.0.0 — First stable release
 
 Первый стабильный выпуск WinToolbox — портативной утилиты для обслуживания Windows-компьютеров.
 
